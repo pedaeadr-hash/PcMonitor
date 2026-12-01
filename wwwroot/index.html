@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>PC Monitor</title>
+<style>
+:root{--bg:#0a0a0a;--card:#141414;--line:#2a2a2a;--red:#ed1c24;--red2:#a30d13;--txt:#f2f2f2;--mut:#8a8a8a}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--txt);font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  padding:max(16px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));max-width:560px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid var(--red);padding-bottom:10px;margin-bottom:16px}
+h1{font-size:26px;letter-spacing:3px;text-transform:uppercase}
+h1 b{color:var(--red)}
+#st{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:1px}
+#st.on{color:#38d96b}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--red);
+  clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,0 100%);padding:14px}
+.card.alert{animation:pulse 1s infinite;border-color:var(--red)}
+@keyframes pulse{50%{background:#3a0a0c}}
+.lbl{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:2px}
+.big{font-size:44px;font-weight:700;line-height:1.1}
+.big small{font-size:18px;color:var(--mut);margin-left:2px}
+.bar{height:6px;background:#222;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--red2),var(--red));transition:width .5s}
+.wide{grid-column:span 2}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:2px;color:var(--red);margin:22px 0 10px}
+label{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:17px}
+input{width:80px;background:#000;color:var(--txt);border:1px solid var(--line);padding:6px;font:inherit;text-align:right}
+button{width:100%;margin-top:10px;padding:14px;background:var(--red);color:#fff;border:0;font:700 17px inherit;
+  text-transform:uppercase;letter-spacing:2px;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%)}
+button.ghost{background:transparent;border:1px solid var(--red);color:var(--red)}
+#msg{margin-top:10px;font-size:14px;color:var(--mut);min-height:18px}
+</style>
+</head>
+<body>
+<header><h1>PC <b>Monitor</b></h1><span id="st">desconectado</span></header>
+
+<div class="grid">
+  <div class="card" id="c-cpuLoad"><div class="lbl">CPU uso</div><div class="big"><span id="cpuLoad">--</span><small>%</small></div><div class="bar"><i id="b-cpuLoad"></i></div></div>
+  <div class="card" id="c-cpuTemp"><div class="lbl">CPU temp</div><div class="big"><span id="cpuTemp">--</span><small>°C</small></div><div class="bar"><i id="b-cpuTemp"></i></div></div>
+  <div class="card" id="c-gpuLoad"><div class="lbl">GPU uso</div><div class="big"><span id="gpuLoad">--</span><small>%</small></div><div class="bar"><i id="b-gpuLoad"></i></div></div>
+  <div class="card" id="c-gpuTemp"><div class="lbl">GPU temp</div><div class="big"><span id="gpuTemp">--</span><small>°C</small></div><div class="bar"><i id="b-gpuTemp"></i></div></div>
+  <div class="card wide" id="c-vram"><div class="lbl">VRAM</div><div class="big"><span id="vram">--</span><small>%</small></div>
+    <div class="bar"><i id="b-vram"></i></div><div class="lbl" id="vramTxt" style="margin-top:6px"></div></div>
+  <div class="card wide"><div class="lbl">GPU consumo</div><div class="big"><span id="gpuPower">--</span><small>W</small></div></div>
+</div>
+
+<h2>Limites de alerta</h2>
+<label>CPU uso (%)<input id="l-cpuLoad" type="number"></label>
+<label>CPU temp (°C)<input id="l-cpuTemp" type="number"></label>
+<label>GPU temp (°C)<input id="l-gpuTemp" type="number"></label>
+<label>VRAM (%)<input id="l-vramPct" type="number"></label>
+<label>Acima do limite por (s)<input id="l-seconds" type="number"></label>
+<button id="save">Salvar limites</button>
+
+<h2>Notificações</h2>
+<button id="enable">Ativar notificações</button>
+<button id="test" class="ghost">Enviar teste</button>
+<div id="msg"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const msg = t => $('msg').textContent = t;
+let limits = {};
+
+// ---- tempo real ----
+const conn = new signalR.HubConnectionBuilder().withUrl('/hub').withAutomaticReconnect().build();
+const setStatus = on => { $('st').textContent = on ? 'ao vivo' : 'desconectado'; $('st').className = on ? 'on' : ''; };
+function show(k, v, max, bad) {
+  $(k).textContent = Math.round(v);
+  $('b-' + k).style.width = Math.min(100, v / max * 100) + '%';
+  $('c-' + k).classList.toggle('alert', !!bad);
+}
+conn.on('m', s => {
+  const vp = s.vramTotalMb ? s.vramUsedMb / s.vramTotalMb * 100 : 0;
+  show('cpuLoad', s.cpuLoad, 100, s.cpuLoad > limits.cpuLoad);
+  show('cpuTemp', s.cpuTemp, 110, s.cpuTemp > limits.cpuTemp);
+  show('gpuLoad', s.gpuLoad, 100, false);
+  show('gpuTemp', s.gpuTemp, 110, s.gpuTemp > limits.gpuTemp);
+  show('vram', vp, 100, vp > limits.vramPct);
+  $('vramTxt').textContent = `${(s.vramUsedMb/1024).toFixed(1)} / ${(s.vramTotalMb/1024).toFixed(1)} GB`;
+  $('gpuPower').textContent = Math.round(s.gpuPower);
+});
+conn.onreconnecting(() => setStatus(false));
+conn.onreconnected(() => setStatus(true));
+conn.onclose(() => setStatus(false));
+conn.start().then(() => setStatus(true)).catch(() => setStatus(false));
+
+// ---- limites ----
+async function loadLimits() {
+  limits = await (await fetch('/api/limits')).json();
+  for (const k in limits) { const el = $('l-' + k); if (el) el.value = limits[k]; }
+}
+$('save').onclick = async () => {
+  limits = {
+    cpuLoad: +$('l-cpuLoad').value, cpuTemp: +$('l-cpuTemp').value, gpuTemp: +$('l-gpuTemp').value,
+    vramPct: +$('l-vramPct').value, seconds: +$('l-seconds').value
+  };
+  await fetch('/api/limits', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(limits) });
+  msg('Limites salvos.');
+};
+loadLimits();
+
+// ---- push ----
+const b64 = s => { const p = '='.repeat((4 - s.length % 4) % 4);
+  const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map(c => c.charCodeAt(0))); };
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+
+$('enable').onclick = async () => {
+  try {
+    if (!('PushManager' in window)) return msg('Adicione à Tela de Início primeiro (Compartilhar → Adicionar à Tela de Início) e abra por lá.');
+    if (await Notification.requestPermission() !== 'granted') return msg('Permissão negada.');
+    const reg = await navigator.serviceWorker.ready;
+    const key = await (await fetch('/api/vapid')).text();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(key) });
+    await fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub) });
+    msg('Notificações ativadas ✔');
+  } catch (e) { msg('Erro: ' + e.message); }
+};
+$('test').onclick = () => fetch('/api/test', { method: 'POST' }).then(() => msg('Teste enviado.'));
+</script>
+</body>
+</html>
